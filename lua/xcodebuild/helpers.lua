@@ -42,6 +42,7 @@ function M.cancel_actions()
   cancel(require("xcodebuild.platform.device"))
   cancel(require("xcodebuild.project.builder"))
   cancel(require("xcodebuild.tests.runner"))
+  cancel(require("xcodebuild.project.packages"))
   require("xcodebuild.core.previews").cancel()
   require("xcodebuild.platform.device").kill_app()
 end

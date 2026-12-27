@@ -21,6 +21,7 @@ local projectBuilder = require("xcodebuild.project.builder")
 local projectConfig = require("xcodebuild.project.config")
 local projectManager = require("xcodebuild.project.manager")
 local assetsManager = require("xcodebuild.project.assets")
+local packagesManager = require("xcodebuild.project.packages")
 local appdata = require("xcodebuild.project.appdata")
 local lsp = require("xcodebuild.integrations.lsp")
 local previews = require("xcodebuild.core.previews")
@@ -363,6 +364,13 @@ end
 ---Show the Assets Manager.
 function M.show_assets_manager()
   assetsManager.show_assets_manager()
+end
+
+-- Packages Management
+
+---Shows the Packages Manager.
+function M.show_packages_manager()
+  packagesManager.show_packages_manager()
 end
 
 -- Project Management

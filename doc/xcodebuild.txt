@@ -24,6 +24,7 @@ App Data ···································�
 Project Builder ··································· |xcodebuild.project.builder|
 Project Manager ··································· |xcodebuild.project.manager|
 Project Assets Manager ····························· |xcodebuild.project.assets|
+Packages Manager ································· |xcodebuild.project.packages|
 Device ············································ |xcodebuild.platform.device|
 Device Proxy ································ |xcodebuild.platform.device_proxy|
 macOS Platform Integration ························· |xcodebuild.platform.macos|
@@ -293,6 +294,7 @@ Features                                                   *xcodebuild.features*
  - Project-based configuration.
  - Project Manager to deal with project files without using Xcode.
  - Assets Manager to manage images, colors, and data assets.
+ - Packages Manager to manage Swift Package dependencies of Xcode projects.
  - Test Explorer to visually present a tree with all tests and results.
  - Built using official command line tools like `xcodebuild` and `xcrun simctl`.
  - Actions to build, run, debug, and test apps on simulators and
@@ -517,6 +519,7 @@ Project Manager
  | ---------------------------------- | ---------------------------------------------------------- |
  | `XcodebuildProjectManager`           | Show picker with all Project Manager actions               |
  | `XcodebuildAssetsManager`            | Show picker with all Assets Manager actions                |
+ | `XcodebuildPackages`                 | Show picker with all Packages Manager actions              |
  | `XcodebuildCreateNewFile`            | Create a new file and add it to target(s)                  |
  | `XcodebuildAddCurrentFile`           | Add the active file to target(s)                           |
  | `XcodebuildRenameCurrentFile`        | Rename the current file                                    |
@@ -1002,6 +1005,10 @@ M.show_assets_manager()                 *xcodebuild.actions.show_assets_manager*
   Show the Assets Manager.
 
 
+M.show_packages_manager()             *xcodebuild.actions.show_packages_manager*
+  Shows the Packages Manager.
+
+
 M.get_project_targets()                 *xcodebuild.actions.get_project_targets*
   Returns project targets.
 
@@ -1401,6 +1408,19 @@ M.get_project_information({projectFile}, {workingDirectory}, {callback})
     {projectFile}       (string|nil)
     {workingDirectory}  (string|nil)
     {callback}          (fun(settings:XcodeProjectInfo))
+
+  Returns: ~
+    (number)   job id
+
+
+M.resolve_packages({opts}, {callback})  *xcodebuild.core.xcode.resolve_packages*
+  Resolves Swift Package dependencies of the project.
+
+  If {opts.packagesDir} is set, packages are downloaded to this directory instead of DerivedData.
+
+  Parameters: ~
+    {opts}      ({projectFile:string,scheme:string,workingDirectory:string|nil,packagesDir:string|nil})
+    {callback}  (fun(success:boolean,output:string))
 
   Returns: ~
     (number)   job id
@@ -2568,6 +2588,131 @@ M.delete_asset_picker()
                                  *xcodebuild.project.assets.show_assets_manager*
 M.show_assets_manager()
   Shows the Assets Manager with all available actions.
+
+
+==============================================================================
+Packages Manager                                   *xcodebuild.project.packages*
+
+                                                   *xcodebuild.packages-manager*
+This module is responsible for managing Swift Package dependencies
+of the Xcode project.
+
+It allows you to:
+ - Add a remote package and link its products to targets.
+ - Remove a package.
+ - Link and unlink products of packages that are already in the project.
+ - Resolve packages.
+ - Update packages to the latest versions allowed by the project.
+
+Both project formats (`project.pbxproj` and `project.xcproj`) are updated using
+`xcrun xcodeproj pkg`, which is a part of Xcode. Older versions of Xcode
+don't provide this tool.
+
+The project is modified only after all selections are made. If the new package
+can't be resolved, the project is restored.
+
+Running operations can be cancelled using `:XcodebuildCancel`.
+
+Swift Package projects (`Package.swift`) are not supported.
+
+PackageLink                            *xcodebuild.project.packages.PackageLink*
+
+  Fields: ~
+    {product}   (string)
+    {target}    (string)
+    {isPlugin}  (boolean)
+
+
+                                 *xcodebuild.project.packages.PackageDependency*
+PackageDependency
+
+  Fields: ~
+    {name}      (string) package identity used by `xcrun xcodeproj pkg`
+    {kind}      (string) remote|local
+    {location}  (string) URL or path
+    {links}     (PackageLink[])
+
+
+                                    *xcodebuild.project.packages.PackageProduct*
+PackageProduct
+
+  Fields: ~
+    {name}      (string)
+    {isPlugin}  (boolean) true if it's a build tool plugin
+
+
+                                    *xcodebuild.project.packages.PackageVersion*
+PackageVersion
+
+  Fields: ~
+    {version}  (string) version without prefix (ex. "1.2.0")
+    {ref}      (string) git reference (ex. "refs/tags/v1.2.0")
+
+
+PackageRefs                            *xcodebuild.project.packages.PackageRefs*
+
+  Fields: ~
+    {versions}  (PackageVersion[]) from the newest, pre-releases at the end
+    {branches}  (PackageVersion[])
+
+
+PackagePin                              *xcodebuild.project.packages.PackagePin*
+
+  Fields: ~
+    {identity}  (string)
+    {location}  (string)
+    {state}     ({version:string|nil,branch:string|nil,revision:string|nil})
+
+
+M.currentJobId                        *xcodebuild.project.packages.currentJobId*
+  Currently running job, used to cancel the operation.
+
+  Type: ~
+    (number|nil)
+
+
+M.add_package()                        *xcodebuild.project.packages.add_package*
+  -------------
+  -- API ------
+  -------------
+  Adds a remote package to the project.
+  It asks the user for URL, version, products, and targets.
+
+
+                                    *xcodebuild.project.packages.remove_package*
+M.remove_package()
+  Removes the package from the project, including all links to its products.
+  It asks the user to select the package and confirm the action.
+
+
+M.link_product()                      *xcodebuild.project.packages.link_product*
+  Links products of the package that is already in the project.
+  It asks the user to select the package, products, and targets.
+
+
+                                    *xcodebuild.project.packages.unlink_product*
+M.unlink_product()
+  Unlinks the product from the target. The package stays in the project.
+  It asks the user to select the product.
+
+
+                                  *xcodebuild.project.packages.resolve_packages*
+M.resolve_packages()
+  Resolves packages using versions from `Package.resolved`.
+
+
+                                   *xcodebuild.project.packages.update_packages*
+M.update_packages()
+  Updates packages to the latest versions allowed by the project.
+
+  `xcodebuild` can't update packages, it always prefers already downloaded versions.
+  To avoid modifying DerivedData, new versions are resolved in a temporary directory
+  without `Package.resolved`. Then, packages are resolved again using the new file.
+
+
+                             *xcodebuild.project.packages.show_packages_manager*
+M.show_packages_manager()
+  Shows the picker with all available actions.
 
 
 ==============================================================================

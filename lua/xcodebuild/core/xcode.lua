@@ -432,6 +432,43 @@ function M.get_project_information(projectFile, workingDirectory, callback)
   })
 end
 
+---Resolves Swift Package dependencies of the project.
+---
+---If {opts.packagesDir} is set, packages are downloaded to this directory instead of DerivedData.
+---@param opts {projectFile: string, scheme: string, workingDirectory: string|nil, packagesDir: string|nil}
+---@param callback fun(success: boolean, output: string)
+---@return number # job id
+function M.resolve_packages(opts, callback)
+  local command = {
+    "xcodebuild",
+    "-resolvePackageDependencies",
+    get_project_param(opts.projectFile),
+    opts.projectFile,
+    "-scheme",
+    opts.scheme,
+    opts.packagesDir and "-clonedSourcePackagesDirPath" or nil,
+    opts.packagesDir,
+  }
+  command = util.skip_nil(command)
+  debug_print("resolve_packages", command)
+
+  local output = {}
+  local function on_output(_, data)
+    table.insert(output, table.concat(data, "\n"))
+  end
+
+  return vim.fn.jobstart(command, {
+    cwd = opts.workingDirectory,
+    stdout_buffered = true,
+    stderr_buffered = true,
+    on_stdout = on_output,
+    on_stderr = on_output,
+    on_exit = function(_, code)
+      callback(code == 0, table.concat(output, "\n"))
+    end,
+  })
+end
+
 ---Returns the list of test plans for the given project.
 ---@param projectFile string
 ---@param scheme string
