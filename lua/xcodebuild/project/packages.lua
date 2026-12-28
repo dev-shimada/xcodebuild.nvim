@@ -267,9 +267,17 @@ local function get_project_filepath(project)
   return util.file_exists(jsonProject) and jsonProject or project .. "/project.pbxproj"
 end
 
+---Returns the workspace or project used by `xcodebuild`.
+---The configuration is validated before any operation starts.
+---@return string
+local function get_project_file()
+  local settings = projectConfig.settings
+  return settings.projectFile or settings.xcodeproj --[[@as string]]
+end
+
 ---@return string
 local function get_resolved_filepath()
-  local projectFile = projectConfig.settings.projectFile or projectConfig.settings.xcodeproj
+  local projectFile = get_project_file()
   local workspace = util.has_suffix(projectFile, ".xcworkspace") and projectFile
     or projectFile .. "/project.xcworkspace"
 
@@ -442,7 +450,7 @@ local function resolve(packagesDir, callback)
   local settings = projectConfig.settings
 
   M.currentJobId = xcode.resolve_packages({
-    projectFile = settings.projectFile or settings.xcodeproj,
+    projectFile = get_project_file(),
     scheme = settings.scheme,
     workingDirectory = settings.workingDirectory,
     packagesDir = packagesDir,
