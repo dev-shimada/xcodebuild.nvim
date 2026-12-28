@@ -1,0 +1,115 @@
+name: Sync Upstream
+
+# Merges new upstream commits into main once the merged code passes the tests.
+# A conflict or a failing test fails the run and leaves main untouched.
+
+on:
+  schedule:
+    - cron: "17 18 * * *" # 03:17 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+
+env:
+  UPSTREAM_URL: https://github.com/wojciech-kulik/xcodebuild.nvim.git
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  check:
+    name: Check Upstream
+    if: github.repository == 'dev-shimada/xcodebuild.nvim'
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.merge.outputs.base }}
+      upstream: ${{ steps.merge.outputs.upstream }}
+      updated: ${{ steps.merge.outputs.updated }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Try merging
+        id: merge
+        run: |
+          git fetch --no-tags "$UPSTREAM_URL" main
+          base=$(git rev-parse HEAD)
+          upstream=$(git rev-parse FETCH_HEAD)
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+
+          if git merge-base --is-ancestor "$upstream" "$base"; then
+            echo "Already up to date." >> "$GITHUB_STEP_SUMMARY"
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git merge --no-edit "$upstream"; then
+            echo "::error::Merge conflict with upstream. Merge upstream/main manually."
+            git diff --name-only --diff-filter=U | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          # GITHUB_TOKEN is not allowed to push changes to workflow files.
+          if ! git diff --quiet "$base" HEAD -- .github/workflows; then
+            echo "::error::Upstream changed workflow files. Review and merge upstream/main manually."
+            git diff --name-only "$base" HEAD -- .github/workflows | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          git log --oneline --no-merges "$base..$upstream" >> "$GITHUB_STEP_SUMMARY"
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test Merged Code
+    needs: check
+    if: needs.check.outputs.updated == 'true'
+    runs-on: macos-latest
+    env:
+      UPSTREAM_SHA: ${{ needs.check.outputs.upstream }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge
+        run: |
+          git fetch --no-tags "$UPSTREAM_URL" main
+          git merge --no-edit "$UPSTREAM_SHA"
+      - name: Install Neovim
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+      - name: Install dependencies
+        run: brew install --quiet xcp
+      - name: Run tests
+        run: make test
+
+  push:
+    name: Update main
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      UPSTREAM_SHA: ${{ needs.check.outputs.upstream }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.base }}
+          fetch-depth: 0
+      - name: Merge and push
+        run: |
+          git fetch --no-tags "$UPSTREAM_URL" main
+          git merge --no-edit -m "Merge upstream $UPSTREAM_SHA" "$UPSTREAM_SHA"
+          # Rejected if main has moved since the tests; the next run retries.
+          git push origin HEAD:refs/heads/main
