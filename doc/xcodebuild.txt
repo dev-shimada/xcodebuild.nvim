@@ -2598,7 +2598,7 @@ This module is responsible for managing Swift Package dependencies
 of the Xcode project.
 
 It allows you to:
- - Add a remote package and link its products to targets.
+ - Add a remote or local package and link its products to targets.
  - Remove a package.
  - Link and unlink products of packages that are already in the project.
  - Resolve packages.
@@ -2677,6 +2677,12 @@ M.add_package()                        *xcodebuild.project.packages.add_package*
   -------------
   Adds a remote package to the project.
   It asks the user for URL, version, products, and targets.
+
+
+                                 *xcodebuild.project.packages.add_local_package*
+M.add_local_package()
+  Adds a local package to the project.
+  It asks the user for the package directory, products, and targets.
 
 
                                     *xcodebuild.project.packages.remove_package*

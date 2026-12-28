@@ -5,7 +5,7 @@
 ---of the Xcode project.
 ---
 ---It allows you to:
---- - Add a remote package and link its products to targets.
+--- - Add a remote or local package and link its products to targets.
 --- - Remove a package.
 --- - Link and unlink products of packages that are already in the project.
 --- - Resolve packages.
@@ -81,6 +81,14 @@ git checkout --quiet FETCH_HEAD -- ':(glob)Package*.swift'
 xcrun swift package dump-package > package.json
 ]]
 
+-- Saves the description of the local package to `package.json` without creating files in the package.
+-- Parameters: directory, path to the package.
+local LOCAL_MANIFEST_SCRIPT = [[
+set -e
+mkdir -p "$1"
+xcrun swift package --package-path "$2" --scratch-path "$1/build" dump-package > "$1/package.json"
+]]
+
 local isToolAvailable = false
 local isBusy = false
 
@@ -98,6 +106,29 @@ local restoreOnExit = nil
 local function normalize_url(url)
   local result = url:lower():gsub("/+$", ""):gsub("%.git$", "")
   return result
+end
+
+---Returns {path} relative to {directory}. Both paths must be absolute and normalized.
+---@private
+---@param directory string
+---@param path string
+---@return string
+function M.get_relative_path(directory, path)
+  local from = vim.split(directory, "/", { trimempty = true })
+  local to = vim.split(path, "/", { trimempty = true })
+  local common = 0
+
+  while common < #from and common < #to and from[common + 1] == to[common + 1] do
+    common = common + 1
+  end
+
+  local result = {}
+  for _ = common + 1, #from do
+    table.insert(result, "..")
+  end
+  vim.list_extend(result, to, common + 1)
+
+  return #result > 0 and table.concat(result, "/") or "."
 end
 
 ---Parses the output of `xcrun xcodeproj pkg list`.
@@ -267,6 +298,22 @@ local function get_project_filepath(project)
   return util.file_exists(jsonProject) and jsonProject or project .. "/project.pbxproj"
 end
 
+---@param project string
+---@return string
+local function get_project_directory(project)
+  return vim.fs.dirname(vim.uv.fs_realpath(project) or project)
+end
+
+---Returns the absolute path to the local package.
+---@param project string
+---@param package PackageDependency
+---@return string|nil # nil if it doesn't exist
+local function get_local_package_path(project, package)
+  local isAbsolute = vim.startswith(package.location, "/")
+  local path = isAbsolute and package.location or get_project_directory(project) .. "/" .. package.location
+  return vim.uv.fs_realpath(path)
+end
+
 ---Returns the workspace or project used by `xcodebuild`.
 ---The configuration is validated before any operation starts.
 ---@return string
@@ -417,14 +464,15 @@ local function fetch_refs(url, callback)
   end)
 end
 
----Loads products of the package without modifying the project.
----@param url string
----@param ref string git reference or revision
+---Runs the {script} that saves the package description and loads products from it.
+---@param script string
+---@param arguments string[]
 ---@param callback fun(products: PackageProduct[])
-local function fetch_products(url, ref, callback)
+local function load_products(script, arguments, callback)
   local directory = vim.fn.tempname()
+  local cmd = vim.list_extend({ "sh", "-c", script, "sh", directory }, arguments)
 
-  run_command({ "sh", "-c", MANIFEST_SCRIPT, "sh", directory, url, ref }, function(output, exitCode)
+  run_command(cmd, function(output, exitCode)
     local json = read_content(directory .. "/package.json")
     vim.fn.delete(directory, "rf")
 
@@ -441,6 +489,21 @@ local function fetch_products(url, ref, callback)
 
     callback(products)
   end)
+end
+
+---Loads products of the remote package without modifying the project.
+---@param url string
+---@param ref string git reference or revision
+---@param callback fun(products: PackageProduct[])
+local function fetch_products(url, ref, callback)
+  load_products(MANIFEST_SCRIPT, { url, ref }, callback)
+end
+
+---Loads products of the local package without modifying the project.
+---@param path string
+---@param callback fun(products: PackageProduct[])
+local function load_local_products(path, callback)
+  load_products(LOCAL_MANIFEST_SCRIPT, { path }, callback)
 end
 
 ---Runs `xcodebuild -resolvePackageDependencies`.
@@ -629,10 +692,10 @@ end
 
 ---Adds the package, links products, and resolves packages.
 ---@param project string
----@param url string
----@param requirement string[]
+---@param command string[] command adding the package
+---@param location string URL or path relative to the project directory
 ---@param links PackageLink[]
-local function apply_new_package(project, url, requirement, links)
+local function apply_new_package(project, command, location, links)
   if not validate_not_busy() then
     return
   end
@@ -644,10 +707,10 @@ local function apply_new_package(project, url, requirement, links)
     local projectFilepath = get_project_filepath(project)
     local before = read_content(projectFilepath)
 
-    run_xcodeproj(project, vim.list_extend({ "pkg", "add" }, requirement), url)
+    run_xcodeproj(project, command, location)
 
     local package = util.find(list_packages(project), function(package)
-      return normalize_url(package.location) == normalize_url(url)
+      return normalize_url(package.location) == normalize_url(location)
     end)
     if not package then
       error("Could not find the added package in the project", 0)
@@ -743,9 +806,49 @@ function M.add_package()
 
         fetch_products(url, ref, function(products)
           select_links(vim.fs.basename(normalize_url(url)), products, targets, function(links)
-            apply_new_package(project, url, requirement, links)
+            apply_new_package(project, vim.list_extend({ "pkg", "add" }, requirement), url, links)
           end)
         end)
+      end)
+    end)
+  end)
+end
+
+---Adds a local package to the project.
+---It asks the user for the package directory, products, and targets.
+function M.add_local_package()
+  local project = get_project()
+  if not project then
+    return
+  end
+
+  local projectDirectory = get_project_directory(project)
+  local input = vim.trim(vim.fn.input("Package Directory: ", projectDirectory .. "/", "dir"))
+  if input == "" then
+    return
+  end
+
+  local path = vim.uv.fs_realpath(vim.fs.normalize(input))
+  if not path or not util.file_exists(path .. "/Package.swift") then
+    notifications.send_error("Could not find Package.swift in " .. input)
+    return
+  end
+
+  load_project(project, function(packages, targets)
+    local existingPackage = util.find(packages, function(package)
+      return package.kind == "local" and get_local_package_path(project, package) == path
+    end)
+
+    if existingPackage then
+      notifications.send_error(existingPackage.name .. " is already added to the project")
+      return
+    end
+
+    notifications.send("Loading package products...")
+    load_local_products(path, function(products)
+      select_links(vim.fs.basename(path), products, targets, function(links)
+        local location = M.get_relative_path(projectDirectory, path)
+        apply_new_package(project, { "pkg", "add-local" }, location, links)
       end)
     end)
   end)
@@ -795,25 +898,8 @@ function M.link_product()
   end
 
   load_project(project, function(packages, targets)
-    local remotePackages = util.filter(packages, function(package)
-      return package.kind == "remote"
-    end)
-
-    select_package("Select Package", remotePackages, function(package)
-      local pin = util.find(get_pins(), function(pin)
-        return pin.identity == package.name:lower()
-          or normalize_url(pin.location) == normalize_url(package.location)
-      end)
-
-      if not pin or not pin.state.revision then
-        notifications.send_error(
-          "Package " .. package.name .. " is not resolved. Please resolve packages first."
-        )
-        return
-      end
-
-      notifications.send("Loading package products...")
-      fetch_products(package.location, pin.state.revision, function(products)
+    select_package("Select Package", packages, function(package)
+      local function select_and_link(products)
         select_links(package.name, products, targets, function(links)
           local newLinks = util.filter(links, function(link)
             return not util.find(package.links, function(existing)
@@ -834,7 +920,34 @@ function M.link_product()
             notifications.send("Products of " .. package.name .. " have been linked")
           end)
         end)
+      end
+
+      if package.kind == "local" then
+        local path = get_local_package_path(project, package)
+        if not path then
+          notifications.send_error("Could not find the package at " .. package.location)
+          return
+        end
+
+        notifications.send("Loading package products...")
+        load_local_products(path, select_and_link)
+        return
+      end
+
+      local pin = util.find(get_pins(), function(pin)
+        return pin.identity == package.name:lower()
+          or normalize_url(pin.location) == normalize_url(package.location)
       end)
+
+      if not pin or not pin.state.revision then
+        notifications.send_error(
+          "Package " .. package.name .. " is not resolved. Please resolve packages first."
+        )
+        return
+      end
+
+      notifications.send("Loading package products...")
+      fetch_products(package.location, pin.state.revision, select_and_link)
     end)
   end)
 end
@@ -968,6 +1081,7 @@ function M.show_packages_manager()
 
   local titles = {
     "Add Package",
+    "Add Local Package",
     "Remove Package",
     "Link Product to Target",
     "Unlink Product from Target",
@@ -976,6 +1090,7 @@ function M.show_packages_manager()
   }
   local actions = {
     M.add_package,
+    M.add_local_package,
     M.remove_package,
     M.link_product,
     M.unlink_product,

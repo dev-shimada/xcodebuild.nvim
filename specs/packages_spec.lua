@@ -76,6 +76,18 @@ Lint    aggregate  -
     }, packages.parse_refs("warning: redirecting\n" .. table.concat(lines, "\n")))
   end)
 
+  it("returns a relative path", function()
+    local function relative(path)
+      return packages.get_relative_path("/Users/me/App", path)
+    end
+
+    assert.are.equal("Packages/My Kit", relative("/Users/me/App/Packages/My Kit"))
+    assert.are.equal("../AppKit", relative("/Users/me/AppKit"))
+    assert.are.equal("../../../Volumes/Kit", relative("/Volumes/Kit"))
+    assert.are.equal("..", relative("/Users/me"))
+    assert.are.equal(".", relative("/Users/me/App"))
+  end)
+
   it("describes updated pins", function()
     local before = {
       { identity = "same", state = { version = "1.0.0", revision = "1111111111" } },

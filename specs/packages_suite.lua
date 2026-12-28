@@ -329,6 +329,69 @@ let package = Package(name: "Broken", products: [.library(name: "Broken", target
     assert.are.equal(before, vim.fn.readblob(projectFile()))
   end)
 
+  it("adds, links, and removes the local package", function()
+    -- The directory is different from the package name
+    local directory = root .. "/local/Demo Kit"
+    vim.fn.mkdir(vim.fs.dirname(directory), "p")
+    vim.fn.rename(repository, directory)
+    vim.fn.delete(directory .. "/.git", "rf")
+    local function files()
+      return vim.fn.sort(vim.fn.readdir(directory, function(name)
+        -- xcodebuild creates this directory while resolving, like Xcode.
+        return name ~= ".swiftpm" and 1 or 0
+      end))
+    end
+    local filesBefore = files()
+
+    url = directory .. "/"
+    run("add_local_package", { { "DemoKit", PLUGIN }, { APP } }, "has been added")
+    assert.are.same({ "DemoKit", PLUGIN }, shownItems["Select Product(s) of Demo Kit"])
+
+    local output = vim.fn.system({ "xcrun", "xcodeproj", "pkg", "list", "--project", project })
+    local package = packages.parse_packages(output)[1]
+    assert.are.equal("local", package.kind)
+    assert.are.equal("../local/Demo Kit", package.location)
+    assert.are.equal(2, #package.links)
+
+    run("add_local_package", {}, "is already added")
+
+    local title = package.name .. " (" .. package.location .. ")"
+    run("link_product", { title, { "DemoKit" }, { APP, TESTS } }, "have been linked")
+    local result = links()[package.name]
+    table.sort(result)
+    assert.are.same({ "DemoBuild -> " .. APP, "DemoKit -> " .. APP, "DemoKit -> " .. TESTS }, result)
+
+    assert.are.same(filesBefore, files())
+
+    run("remove_package", { title }, "has been removed")
+    assert.are.same({}, links())
+    assert(vim.wait(60000, function()
+      return packages.currentJobId == nil
+    end, 20))
+    assert.are.equal(1, vim.fn.filereadable(directory .. "/Package.swift"))
+  end)
+
+  it("does not modify the project if the local package is incorrect", function()
+    local before = vim.fn.readblob(projectFile())
+    url = root .. "/app"
+    run("add_local_package", {}, "Could not find Package.swift")
+
+    url = root .. "/Broken"
+    write(url .. "/Sources/Broken/Broken.swift", "")
+    write(
+      url .. "/Package.swift",
+      ([[
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "Broken", products: [.library(name: "Broken", targets: ["Broken"])],
+  dependencies: [.package(url: "file://%s/remote/Missing", from: "1.0.0")],
+  targets: [.target(name: "Broken", dependencies: [.product(name: "Missing", package: "Missing")])])
+]]):format(root)
+    )
+    run("add_local_package", { { "Broken" }, { APP } }, "Could not add package")
+    assert.are.equal(before, vim.fn.readblob(projectFile()))
+  end)
+
   it("reports an unknown repository", function()
     url = "file://" .. root .. "/nope"
     run("add_package", {}, "Could not load package versions")
